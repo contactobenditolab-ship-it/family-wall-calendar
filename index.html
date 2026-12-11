@@ -23,12 +23,14 @@
         <button type="button" role="tab" data-view="year">Año</button>
         <button type="button" role="tab" data-view="month">Mes</button>
         <button type="button" role="tab" data-view="week">Semana</button>
+        <button type="button" role="tab" data-view="day">Día</button>
       </div>
       <div class="nav" aria-label="Navegación por fecha">
         <button type="button" id="previous" aria-label="Periodo anterior">←</button>
         <button type="button" id="today">Hoy</button>
         <button type="button" id="next" aria-label="Periodo siguiente">→</button>
         <input id="date-picker" type="date" aria-label="Ir a una fecha">
+        <button type="button" id="print-calendar">Imprimir</button>
         <button type="button" id="theme-toggle" aria-label="Cambiar tema">◐</button>
       </div>
     </header>
@@ -38,26 +40,6 @@
     <section class="panel" id="calendar" aria-live="polite"></section>
     <p class="foot">Selecciona un día para consultar o editar sus eventos y notas.</p>
   </main>
-
-  <dialog id="day-dialog" class="sheet">
-    <form id="day-form">
-      <header class="sheet-head">
-        <div>
-          <p class="eyebrow">Agenda del día</p>
-          <h2 id="dialog-title"></h2>
-        </div>
-        <button type="button" class="icon-btn" data-close="day-dialog" aria-label="Cerrar">×</button>
-      </header>
-      <div id="day-events" class="event-list"></div>
-      <button type="button" id="new-event" class="btn primary">＋ Añadir evento</button>
-      <label class="field-label" for="day-notes">Notas del día</label>
-      <textarea id="day-notes" rows="4" placeholder="Recordatorios, ideas o detalles para este día…"></textarea>
-      <footer class="dialog-actions">
-        <button type="button" class="btn" data-close="day-dialog">Cerrar</button>
-        <button type="submit" class="btn primary">Guardar notas</button>
-      </footer>
-    </form>
-  </dialog>
 
   <dialog id="event-dialog" class="sheet">
     <form id="event-form">
@@ -87,6 +69,38 @@
         <div>
           <label class="field-label" for="event-end">Hora de fin</label>
           <input id="event-end" name="end_time" type="time">
+        </div>
+      </div>
+      <div id="repeat-settings" class="repeat-settings">
+        <label class="field-label" for="event-repeat">Repetición</label>
+        <select id="event-repeat">
+          <option value="none">Solo esta fecha</option>
+          <option value="daily">Cada día</option>
+          <option value="weekly">Cada semana</option>
+          <option value="monthly">Cada mes</option>
+          <option value="specific">Fechas concretas</option>
+        </select>
+        <div id="repeat-options" hidden>
+          <div id="repeat-range">
+            <label class="field-label" for="repeat-until">Repetir hasta (inclusive)</label>
+            <input id="repeat-until" type="date">
+          </div>
+          <fieldset id="repeat-weekdays" class="weekday-picker" hidden>
+            <legend>Días de la semana</legend>
+            <label><input type="checkbox" value="1"> Lun</label>
+            <label><input type="checkbox" value="2"> Mar</label>
+            <label><input type="checkbox" value="3"> Mié</label>
+            <label><input type="checkbox" value="4"> Jue</label>
+            <label><input type="checkbox" value="5"> Vie</label>
+            <label><input type="checkbox" value="6"> Sáb</label>
+            <label><input type="checkbox" value="0"> Dom</label>
+          </fieldset>
+          <div id="specific-dates" hidden>
+            <span class="field-label">Fechas de la actividad</span>
+            <div id="specific-date-list"></div>
+            <button type="button" id="add-specific-date" class="btn">＋ Añadir fecha</button>
+          </div>
+          <p class="repeat-help">Cada fecha crea un evento independiente, que podrás editar o eliminar desde la agenda.</p>
         </div>
       </div>
       <label class="field-label" for="event-description">Descripción</label>
