@@ -15,12 +15,11 @@ La migración habilita RLS y aplica políticas de acceso compartido de lectura/e
 
 La migración es repetible: crea tablas/índice si faltan, reemplaza sus políticas y añade categorías de ejemplo solo cuando su nombre aún no existe. No elimina eventos ni notas existentes.
 
-## Conexión con FamilyWall (opcional, solo lectura)
+## Conexión con Family Wall (opcional, solo lectura)
 
-La app puede mostrar los eventos de FamilyWall junto a los propios, con la categoría «FamilyWall».
+El calendario puede mostrar los eventos de la app Family Wall (tabla `fw_eventos`) junto a los propios, con la categoría «Family Wall», filtrable en la leyenda.
 
-1. En la app de FamilyWall: **Calendar → ajustes del calendario → calendario de tu Circle → Generate iCal**, y copia el enlace.
-2. En Vercel añade la variable `FAMILYWALL_ICS_URL` con ese enlace (acepta `https://` o `webcal://`) y vuelve a desplegar. No lo guardes en el repositorio: quien tenga el enlace puede ver tu calendario de FamilyWall.
-3. Si la variable no existe, la app funciona igual y no muestra nada de FamilyWall.
+1. En Vercel añade las variables `FAMILYWALL_SUPABASE_URL` y `FAMILYWALL_SUPABASE_ANON_KEY` con la URL y la clave anon (publicable) del proyecto Supabase de Family Wall, y vuelve a desplegar.
+2. Si no existen, la app funciona igual y no muestra nada de Family Wall.
 
-Los eventos de FamilyWall no se pueden editar desde aquí ni se guardan en Supabase: se leen del enlace iCal al abrir la página. Importante: `/api/familywall-ics` es público igual que `/api/calendar-config`, así que cualquiera con la URL de la app puede leer esos eventos.
+Los eventos no se copian: se leen al abrir la página y no se pueden editar desde aquí (hazlo en Family Wall). Como el resto de la app, `/api/familywall-eventos` es público: cualquiera con la URL del calendario puede leer esos eventos.
