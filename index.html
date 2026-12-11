@@ -71,6 +71,38 @@
           <input id="event-end" name="end_time" type="time">
         </div>
       </div>
+      <div id="repeat-settings" class="repeat-settings">
+        <label class="field-label" for="event-repeat">Repetición</label>
+        <select id="event-repeat">
+          <option value="none">Solo esta fecha</option>
+          <option value="daily">Cada día</option>
+          <option value="weekly">Cada semana</option>
+          <option value="monthly">Cada mes</option>
+          <option value="specific">Fechas concretas</option>
+        </select>
+        <div id="repeat-options" hidden>
+          <div id="repeat-range">
+            <label class="field-label" for="repeat-until">Repetir hasta (inclusive)</label>
+            <input id="repeat-until" type="date">
+          </div>
+          <fieldset id="repeat-weekdays" class="weekday-picker" hidden>
+            <legend>Días de la semana</legend>
+            <label><input type="checkbox" value="1"> Lun</label>
+            <label><input type="checkbox" value="2"> Mar</label>
+            <label><input type="checkbox" value="3"> Mié</label>
+            <label><input type="checkbox" value="4"> Jue</label>
+            <label><input type="checkbox" value="5"> Vie</label>
+            <label><input type="checkbox" value="6"> Sáb</label>
+            <label><input type="checkbox" value="0"> Dom</label>
+          </fieldset>
+          <div id="specific-dates" hidden>
+            <span class="field-label">Fechas de la actividad</span>
+            <div id="specific-date-list"></div>
+            <button type="button" id="add-specific-date" class="btn">＋ Añadir fecha</button>
+          </div>
+          <p class="repeat-help">Cada fecha crea un evento independiente, que podrás editar o eliminar desde la agenda.</p>
+        </div>
+      </div>
       <label class="field-label" for="event-description">Descripción</label>
       <textarea id="event-description" name="description" rows="3" maxlength="3000" placeholder="Añade detalles del evento…"></textarea>
       <label class="check-label"><input id="event-done" type="checkbox"> Marcar como hecho</label>

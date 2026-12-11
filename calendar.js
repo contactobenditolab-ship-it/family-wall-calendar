@@ -4,6 +4,7 @@ export const MONTHS = [
   "julio", "agosto", "septiembre", "octubre", "noviembre", "diciembre",
 ];
 export const INITIAL_DATE = "2027-01-01";
+export const MAX_EVENT_INSTANCES = 366;
 
 export function isoDate(date) {
   const year = date.getFullYear();
@@ -102,4 +103,55 @@ export function layoutTimedEvents(events) {
     lane: item.lane,
     laneCount: item.laneCount,
   }));
+}
+
+function isISODate(value) {
+  return /^\d{4}-\d{2}-\d{2}$/.test(value || "") && isoDate(fromISO(value)) === value;
+}
+
+export function eventDates(startDate, endDate, frequency, weekdays = []) {
+  if (!["none", "daily", "weekly", "monthly"].includes(frequency)) {
+    throw new Error("La frecuencia de repetición no es válida.");
+  }
+  if (!isISODate(startDate)) throw new Error("La fecha de inicio no es válida.");
+  if (frequency === "none") return [startDate];
+  if (!isISODate(endDate) || endDate < startDate) {
+    throw new Error("Indica una fecha final válida igual o posterior al inicio.");
+  }
+  const selectedWeekdays = new Set(weekdays);
+  if (frequency === "weekly" && selectedWeekdays.size === 0) {
+    throw new Error("Selecciona al menos un día para la repetición semanal.");
+  }
+
+  const start = fromISO(startDate);
+  const end = fromISO(endDate);
+  const monthDay = start.getDate();
+  const dates = [];
+  for (let date = start; date <= end; date = addDays(date, 1)) {
+    const lastDayOfMonth = new Date(date.getFullYear(), date.getMonth() + 1, 0).getDate();
+    const matches = frequency === "daily"
+      || (frequency === "weekly" && selectedWeekdays.has(date.getDay()))
+      || (frequency === "monthly" && date.getDate() === Math.min(monthDay, lastDayOfMonth));
+    if (matches) {
+      dates.push(isoDate(date));
+      if (dates.length > MAX_EVENT_INSTANCES) {
+        throw new Error(`Puedes crear como máximo ${MAX_EVENT_INSTANCES} eventos a la vez.`);
+      }
+    }
+  }
+  return dates;
+}
+
+export function selectedEventDates(values) {
+  if (values.length === 0 || values.some((value) => !value)) {
+    throw new Error("Añade una fecha concreta para cada evento.");
+  }
+  const dates = [...new Set(values)];
+  if (dates.some((value) => !isISODate(value))) {
+    throw new Error("Una de las fechas seleccionadas no es válida.");
+  }
+  if (dates.length > MAX_EVENT_INSTANCES) {
+    throw new Error(`Puedes crear como máximo ${MAX_EVENT_INSTANCES} eventos a la vez.`);
+  }
+  return dates.sort();
 }

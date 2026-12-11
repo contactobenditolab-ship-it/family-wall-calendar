@@ -1,5 +1,5 @@
 import {
-  DAYS, INITIAL_DATE, MONTHS, addDays, dateLabel, escapeHtml, fromISO, isoDate, layoutTimedEvents, monthGrid, startOfWeek, validColor, weekNumber,
+  DAYS, INITIAL_DATE, MONTHS, addDays, dateLabel, escapeHtml, eventDates, fromISO, isoDate, layoutTimedEvents, monthGrid, selectedEventDates, startOfWeek, validColor, weekNumber,
 } from "./calendar.js";
 
 const TABLES = {
@@ -342,8 +342,52 @@ function openEvent(eventId, day = state.activeDate || isoDate(state.date), start
   $("#event-description").value = event?.description || "";
   $("#event-done").checked = event?.is_done || false;
   $("#delete-event").hidden = !event;
+  $("#repeat-settings").hidden = Boolean(event);
+  $("#event-repeat").disabled = Boolean(event);
+  $("#repeat-until").value = "";
+  $("#repeat-until").min = $("#event-date").value;
+  $("#specific-date-list").innerHTML = "";
+  $("#repeat-weekdays").querySelectorAll('input[type="checkbox"]').forEach((checkbox) => {
+    checkbox.checked = Number(checkbox.value) === fromISO($("#event-date").value).getDay();
+  });
+  updateRepeatFields();
   $("#event-dialog").showModal();
   $("#event-title").focus();
+}
+
+function updateRepeatFields() {
+  const frequency = $("#event-repeat").value;
+  $("#repeat-options").hidden = frequency === "none";
+  $("#repeat-range").hidden = frequency === "none" || frequency === "specific";
+  $("#specific-dates").hidden = frequency !== "specific";
+  $("#repeat-weekdays").hidden = frequency !== "weekly";
+  $("#repeat-until").required = frequency !== "none" && frequency !== "specific";
+  if (frequency === "specific" && !$("#specific-date-list").children.length) {
+    addSpecificDate($("#event-date").value);
+  }
+}
+
+function addSpecificDate(value = "") {
+  const list = $("#specific-date-list");
+  const lastDate = list.querySelector(".specific-date-row:last-child input")?.value;
+  let nextDate = value || $("#event-date").value;
+  if (!value && lastDate) nextDate = isoDate(addDays(fromISO(lastDate), 1));
+
+  const row = document.createElement("div");
+  row.className = "specific-date-row";
+  const input = document.createElement("input");
+  input.type = "date";
+  input.required = true;
+  input.value = nextDate;
+  input.setAttribute("aria-label", `Fecha concreta ${list.children.length + 1}`);
+  const remove = document.createElement("button");
+  remove.type = "button";
+  remove.className = "btn";
+  remove.dataset.removeSpecificDate = "";
+  remove.setAttribute("aria-label", "Quitar esta fecha");
+  remove.textContent = "Quitar";
+  row.append(input, remove);
+  list.append(row);
 }
 
 async function saveEvent(event) {
@@ -353,6 +397,7 @@ async function saveEvent(event) {
   const date = $("#event-date").value;
   const start = $("#event-start").value || null;
   const end = $("#event-end").value || null;
+  const frequency = eventId ? "none" : $("#event-repeat").value;
   if (start && end && end <= start) {
     showToast("La hora de fin debe ser posterior al inicio.");
     $("#event-end").focus();
@@ -368,20 +413,37 @@ async function saveEvent(event) {
     is_done: $("#event-done").checked,
   };
   if (!payload.title || !date) return;
+  let dates;
+  try {
+    dates = frequency === "specific"
+      ? selectedEventDates(Array.from($("#specific-date-list").querySelectorAll("input[type=date]"), (input) => input.value))
+      : eventDates(
+        date,
+        frequency === "none" ? date : $("#repeat-until").value,
+        frequency,
+        Array.from($("#repeat-weekdays").querySelectorAll('input:checked'), (checkbox) => Number(checkbox.value)),
+      );
+  } catch (error) {
+    showToast(error.message);
+    return;
+  }
   state.saving = true;
   try {
     if (eventId) await request(TABLES.events, { method: "PATCH", query: `id=eq.${encodeURIComponent(eventId)}`, body: payload, prefer: "return=representation" });
-    else await request(TABLES.events, { method: "POST", body: payload, prefer: "return=representation" });
+    else {
+      const entries = dates.map((eventDate) => ({ ...payload, event_date: eventDate }));
+      await request(TABLES.events, { method: "POST", body: entries, prefer: "return=representation" });
+    }
     $("#event-dialog").close();
-    state.activeDate = date;
-    state.date = fromISO(date);
+    state.activeDate = eventId ? date : dates[0];
+    state.date = fromISO(state.activeDate);
     state.view = "day";
     const refreshed = await loadData();
     if (!refreshed) {
       showToast("Evento guardado, pero no se pudo actualizar la vista.");
       return;
     }
-    showToast(eventId ? "Evento actualizado." : "Evento añadido.");
+    showToast(eventId ? "Evento actualizado." : dates.length > 1 ? `Evento creado en ${dates.length} fechas.` : "Evento añadido.");
   } catch (error) {
     showToast(`No se pudo guardar el evento: ${error.message}`);
   } finally {
@@ -563,6 +625,21 @@ function init() {
   });
   $("#event-date").addEventListener("change", (event) => {
     $("#event-date-label").textContent = event.target.value ? dateLabel(fromISO(event.target.value)) : "";
+    $("#repeat-until").min = event.target.value;
+    if ($("#repeat-until").value && $("#repeat-until").value < event.target.value) $("#repeat-until").value = "";
+    if (!$("#event-id").value) {
+      const weekday = fromISO(event.target.value).getDay();
+      $("#repeat-weekdays").querySelectorAll('input[type="checkbox"]').forEach((checkbox) => {
+        checkbox.checked = Number(checkbox.value) === weekday;
+      });
+    }
+  });
+  $("#event-repeat").addEventListener("change", updateRepeatFields);
+  $("#add-specific-date").addEventListener("click", () => addSpecificDate());
+  $("#specific-date-list").addEventListener("click", (event) => {
+    if (event.target.closest("[data-remove-specific-date]")) {
+      event.target.closest(".specific-date-row").remove();
+    }
   });
   loadData();
 }

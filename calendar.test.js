@@ -1,7 +1,7 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import {
-  addDays, escapeHtml, fromISO, INITIAL_DATE, isoDate, layoutTimedEvents, monthGrid, startOfWeek, validColor, weekNumber,
+  addDays, escapeHtml, eventDates, fromISO, INITIAL_DATE, isoDate, layoutTimedEvents, monthGrid, selectedEventDates, startOfWeek, validColor, weekNumber,
 } from "./calendar.js";
 import calendarConfig from "./api/calendar-config.js";
 
@@ -53,6 +53,35 @@ test("ubica eventos en el día completo y distribuye los que coinciden", () => {
     { id: "overlap", startMinutes: 60, durationMinutes: 60, lane: 1, laneCount: 2 },
     { id: "late", startMinutes: 1410, durationMinutes: 30, lane: 0, laneCount: 1 },
   ]);
+});
+
+test("genera fechas diarias y semanales inclusivas para vacaciones y turnos", () => {
+  assert.deepEqual(eventDates("2027-08-01", "2027-08-04", "daily"), [
+    "2027-08-01", "2027-08-02", "2027-08-03", "2027-08-04",
+  ]);
+  assert.deepEqual(eventDates("2027-03-01", "2027-03-14", "weekly", [1, 3, 5]), [
+    "2027-03-01", "2027-03-03", "2027-03-05", "2027-03-08", "2027-03-10", "2027-03-12",
+  ]);
+});
+
+test("repite mensualmente en el último día disponible del mes", () => {
+  assert.deepEqual(eventDates("2027-01-31", "2027-04-30", "monthly"), [
+    "2027-01-31", "2027-02-28", "2027-03-31", "2027-04-30",
+  ]);
+});
+
+test("ordena y elimina duplicados al crear eventos en fechas concretas", () => {
+  assert.deepEqual(selectedEventDates(["2027-09-10", "2027-09-03", "2027-09-10"]), [
+    "2027-09-03", "2027-09-10",
+  ]);
+  assert.throws(() => selectedEventDates([]), /Añade una fecha concreta/);
+  assert.throws(() => selectedEventDates(["2027-02-30"]), /no es válida/);
+});
+
+test("valida las repeticiones y limita las ocurrencias creadas", () => {
+  assert.throws(() => eventDates("2027-05-10", "2027-05-09", "daily"), /posterior al inicio/);
+  assert.throws(() => eventDates("2027-05-10", "2027-05-20", "weekly"), /Selecciona al menos un día/);
+  assert.throws(() => eventDates("2027-01-01", "2028-01-02", "daily"), /como máximo 366/);
 });
 
 test("escapa valores de usuario antes de insertarlos en el HTML", () => {
