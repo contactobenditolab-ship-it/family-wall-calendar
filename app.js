@@ -28,7 +28,11 @@ const state = {
   config: null,
   activeDate: null,
   saving: false,
+  externalEvents: null,
+  externalRequested: false,
 };
+const EXTERNAL_CATEGORY_ID = "familywall";
+const EXTERNAL_CATEGORY = { id: EXTERNAL_CATEGORY_ID, name: "Family Wall", color: "#0f9d9a" };
 const $ = (selector) => document.querySelector(selector);
 const calendarEl = $("#calendar");
 const statusEl = $("#status");
@@ -98,6 +102,7 @@ async function loadData() {
     state.notes = notes;
     statusEl.textContent = "";
     render();
+    loadExternal();
     return true;
   } catch (error) {
     showStatus(error.message, true, true);
@@ -106,7 +111,28 @@ async function loadData() {
   }
 }
 
+async function loadExternal() {
+  if (state.externalRequested) return;
+  state.externalRequested = true;
+  try {
+    const response = await fetch("/api/familywall-eventos");
+    if (response.status === 503) return; // Family Wall no configurado: la app funciona igual.
+    const data = await response.json().catch(() => ({}));
+    if (!response.ok) throw new Error(data.error || `Error ${response.status}`);
+    state.externalEvents = Array.isArray(data.events) ? data.events : [];
+    render();
+  } catch (error) {
+    state.externalRequested = false;
+    showToast(`No se pudieron cargar los eventos de Family Wall: ${error.message}`);
+  }
+}
+
+function externalEventsOn(key) {
+  return state.externalEvents ? state.externalEvents.filter((event) => event.event_date === key) : [];
+}
+
 function category(id) {
+  if (id === EXTERNAL_CATEGORY_ID) return EXTERNAL_CATEGORY;
   return state.categories.find((item) => item.id === id) || {
     name: "Sin categoría",
     color: "#7a84b3",
@@ -115,10 +141,10 @@ function category(id) {
 
 function eventsOn(date) {
   const key = typeof date === "string" ? date : isoDate(date);
-  return state.events.filter((event) =>
+  return [...state.events, ...externalEventsOn(key)].filter((event) =>
     event.event_date === key
     && (state.hiddenCategories.size === 0 || !state.hiddenCategories.has(event.category_id))
-  );
+  ).sort((a, b) => (a.start_time || "").localeCompare(b.start_time || "") || a.title.localeCompare(b.title, "es"));
 }
 
 function noteOn(date) {
@@ -129,11 +155,13 @@ function noteOn(date) {
 function chip(event) {
   const item = category(event.category_id);
   const title = `${event.start_time ? `${event.start_time.slice(0, 5)} · ` : ""}${event.title}`;
-  return `<span class="chip${event.is_done ? " done" : ""}" style="--k:${validColor(item.color)}" data-event="${escapeHtml(event.id)}" title="${escapeHtml(title)}"><i class="dot"></i><span class="text">${event.start_time ? `<b>${escapeHtml(event.start_time.slice(0, 5))}</b> ` : ""}${escapeHtml(event.title)}</span></span>`;
+  const id = event.external ? `data-external="${escapeHtml(event.id)}"` : `data-event="${escapeHtml(event.id)}"`;
+  return `<span class="chip${event.is_done ? " done" : ""}${event.external ? " ext" : ""}" style="--k:${validColor(item.color)}" ${id} title="${escapeHtml(title)}"><i class="dot"></i><span class="text">${event.start_time ? `<b>${escapeHtml(event.start_time.slice(0, 5))}</b> ` : ""}${escapeHtml(event.title)}</span></span>`;
 }
 
 function renderLegend() {
-  const items = state.categories.map((item) => {
+  const legendCategories = state.externalEvents ? [...state.categories, EXTERNAL_CATEGORY] : state.categories;
+  const items = legendCategories.map((item) => {
     const pressed = !state.hiddenCategories.has(item.id);
     return `<button type="button" class="lg" style="--k:${validColor(item.color)}" data-category-filter="${escapeHtml(item.id)}" aria-pressed="${pressed}"><i></i>${escapeHtml(item.name)}</button>`;
   });
@@ -223,6 +251,12 @@ function yearView() {
   return `<h1 class="vtitle">${year}</h1><div class="yeargrid">${months}</div>`;
 }
 
+function eventActions(event) {
+  if (event.external) return '<span class="event-readonly">Solo lectura</span>';
+  return `<button type="button" data-done="${escapeHtml(event.id)}" aria-label="${event.is_done ? "Marcar pendiente" : "Marcar hecho"}: ${escapeHtml(event.title)}">${event.is_done ? "☑" : "☐"}</button>
+      <button type="button" data-edit-event="${escapeHtml(event.id)}">Editar</button>`;
+}
+
 function dayView() {
   const day = state.activeDate || isoDate(state.date);
   const events = eventsOn(day);
@@ -241,9 +275,9 @@ function dayView() {
     const start = event.start_time.slice(0, 5);
     const end = event.end_time?.slice(0, 5) || "";
     const time = `${start}${end ? `–${end}` : ""}`;
-    return `<button type="button" class="daily-event${event.is_done ? " done" : ""}" data-event="${escapeHtml(event.id)}"
+    return `<button type="button" class="daily-event${event.is_done ? " done" : ""}${event.external ? " ext" : ""}" ${event.external ? "data-external" : "data-event"}="${escapeHtml(event.id)}"
       style="--top-position:${startMinutes / 1440 * 100}%;--event-height:${durationMinutes / 1440 * 100}%;--lane-left:${lane / laneCount * 100}%;--lane-width:${100 / laneCount}%;--k:${validColor(item.color)}"
-      aria-label="Editar ${escapeHtml(event.title)}, ${escapeHtml(time)}, ${escapeHtml(item.name)}">
+      aria-label="${event.external ? "Ver" : "Editar"} ${escapeHtml(event.title)}, ${escapeHtml(time)}, ${escapeHtml(item.name)}">
       <span class="daily-event-time">${escapeHtml(time)}</span><strong>${escapeHtml(event.title)}</strong><span class="daily-event-category">${escapeHtml(item.name)}</span>
     </button>`;
   }).join("");
@@ -252,8 +286,7 @@ function dayView() {
     const meta = [event.end_time ? `Fin ${event.end_time.slice(0, 5)}` : "", item.name, event.description || ""].filter(Boolean).join(" · ");
     return `<article class="untimed-event${event.is_done ? " done" : ""}" style="--k:${validColor(item.color)}">
       <i class="dot" aria-hidden="true"></i><div class="event-row-main"><strong class="event-row-title">${escapeHtml(event.title)}</strong><span class="event-row-meta">${escapeHtml(meta)}</span></div>
-      <button type="button" data-done="${escapeHtml(event.id)}" aria-label="${event.is_done ? "Marcar pendiente" : "Marcar hecho"}: ${escapeHtml(event.title)}">${event.is_done ? "☑" : "☐"}</button>
-      <button type="button" data-edit-event="${escapeHtml(event.id)}">Editar</button>
+      ${eventActions(event)}
     </article>`;
   }).join("") : '<p class="empty">No hay eventos sin hora para este día.</p>';
   const scheduled = timedEvents.length ? timedEvents.map(({ event }) => {
@@ -262,8 +295,7 @@ function dayView() {
     return `<article class="timed-event-row${event.is_done ? " done" : ""}" style="--k:${validColor(item.color)}">
       <span class="timed-event-time">${escapeHtml(time)}</span><i class="dot" aria-hidden="true"></i>
       <div class="event-row-main"><strong class="event-row-title">${escapeHtml(event.title)}</strong><span class="event-row-meta">${escapeHtml([item.name, event.description || ""].filter(Boolean).join(" · "))}</span></div>
-      <button type="button" data-done="${escapeHtml(event.id)}" aria-label="${event.is_done ? "Marcar pendiente" : "Marcar hecho"}: ${escapeHtml(event.title)}">${event.is_done ? "☑" : "☐"}</button>
-      <button type="button" data-edit-event="${escapeHtml(event.id)}">Editar</button>
+      ${eventActions(event)}
     </article>`;
   }).join("") : '<p class="empty">No hay eventos con hora para este día.</p>';
 
@@ -314,6 +346,9 @@ function render() {
   }));
   calendarEl.querySelectorAll("[data-edit-event]").forEach((button) => button.addEventListener("click", () => openEvent(button.dataset.editEvent)));
   calendarEl.querySelectorAll("[data-done]").forEach((button) => button.addEventListener("click", () => toggleDone(button.dataset.done)));
+  calendarEl.querySelectorAll(".daily-event[data-external]").forEach((element) => element.addEventListener("click", () => {
+    showToast("Evento de Family Wall: solo lectura. Edítalo en Family Wall.");
+  }));
   calendarEl.querySelectorAll("[data-event]").forEach((element) => element.addEventListener("click", (event) => {
     event.stopPropagation();
     openEvent(element.dataset.event);

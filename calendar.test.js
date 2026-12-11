@@ -4,6 +4,7 @@ import {
   addDays, escapeHtml, eventDates, fromISO, INITIAL_DATE, isoDate, layoutTimedEvents, monthGrid, selectedEventDates, startOfWeek, validColor, weekNumber,
 } from "./calendar.js";
 import calendarConfig from "./api/calendar-config.js";
+import familyWallEventos from "./api/familywall-eventos.js";
 
 function response() {
   return {
@@ -136,5 +137,45 @@ test("la función devuelve las variables publicables cuando están configuradas"
     else process.env.CALENDARIO_SUPABASE_URL = savedUrl;
     if (savedKey === undefined) delete process.env.CALENDARIO_SUPABASE_ANON_KEY;
     else process.env.CALENDARIO_SUPABASE_ANON_KEY = savedKey;
+  }
+});
+
+test("la función de Family Wall exige configuración, solo GET y normaliza los eventos", async () => {
+  const saved = { url: process.env.FAMILYWALL_SUPABASE_URL, key: process.env.FAMILYWALL_SUPABASE_ANON_KEY, fetch: globalThis.fetch };
+  try {
+    delete process.env.FAMILYWALL_SUPABASE_URL;
+    delete process.env.FAMILYWALL_SUPABASE_ANON_KEY;
+    let res = response();
+    await familyWallEventos({ method: "GET" }, res);
+    assert.equal(res.code, 503);
+    res = response();
+    await familyWallEventos({ method: "POST" }, res);
+    assert.equal(res.code, 405);
+
+    process.env.FAMILYWALL_SUPABASE_URL = "https://fw.supabase.co/";
+    process.env.FAMILYWALL_SUPABASE_ANON_KEY = "anon";
+    let requested;
+    globalThis.fetch = async (url, options) => {
+      requested = { url, headers: options.headers };
+      return { ok: true, json: async () => [
+        { id: "1", titulo: "Reparto de calendarios", fecha: "2026-12-11", hora: "09:00:00", notas: "", miembro: "abel", importante: false },
+        { id: "2", titulo: "NO HAY COLEGIO", fecha: "2026-12-07", hora: null, notas: "Puente", miembro: "todos", importante: true },
+      ] };
+    };
+    res = response();
+    await familyWallEventos({ method: "GET" }, res);
+    assert.equal(res.code, 200);
+    assert.match(requested.url, /^https:\/\/fw\.supabase\.co\/rest\/v1\/fw_eventos\?/);
+    assert.equal(requested.headers.apikey, "anon");
+    assert.deepEqual(res.body.events.map((e) => [e.id, e.title, e.start_time, e.description, e.external]), [
+      ["fw:1", "Reparto de calendarios", "09:00", "Abel", true],
+      ["fw:2", "⭐ NO HAY COLEGIO", null, "Todos · Puente", true],
+    ]);
+  } finally {
+    globalThis.fetch = saved.fetch;
+    for (const [name, value] of [["FAMILYWALL_SUPABASE_URL", saved.url], ["FAMILYWALL_SUPABASE_ANON_KEY", saved.key]]) {
+      if (value === undefined) delete process.env[name];
+      else process.env[name] = value;
+    }
   }
 });
