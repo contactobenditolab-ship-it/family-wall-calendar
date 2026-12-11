@@ -10,4 +10,4 @@ No requiere compilación. Para desarrollar localmente, sirve el repositorio con 
 
 El calendario usa tablas independientes (`fw_calendar_*`). Las categorías/colores, eventos, estados hechos y notas diarias se guardan en Supabase.
 
-Opcionalmente muestra, en solo lectura, los eventos de FamilyWall mediante su enlace iCal (`FAMILYWALL_ICS_URL`, ver el despliegue).
+Opcionalmente muestra, en solo lectura, los eventos de la app Family Wall (`FAMILYWALL_SUPABASE_URL` y `FAMILYWALL_SUPABASE_ANON_KEY`, ver el despliegue).

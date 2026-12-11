@@ -1,7 +1,6 @@
 import {
   DAYS, INITIAL_DATE, MONTHS, addDays, dateLabel, escapeHtml, eventDates, fromISO, isoDate, layoutTimedEvents, monthGrid, selectedEventDates, startOfWeek, validColor, weekNumber,
 } from "./calendar.js";
-import { EXTERNAL_CATEGORY_ID, parseIcsEvents } from "./ics.js";
 
 const TABLES = {
   events: "fw_calendar_events",
@@ -29,11 +28,11 @@ const state = {
   config: null,
   activeDate: null,
   saving: false,
-  icsText: null,
-  icsRequested: false,
-  icsCache: new Map(),
+  externalEvents: null,
+  externalRequested: false,
 };
-const EXTERNAL_CATEGORY = { id: EXTERNAL_CATEGORY_ID, name: "FamilyWall", color: "#0f9d9a" };
+const EXTERNAL_CATEGORY_ID = "familywall";
+const EXTERNAL_CATEGORY = { id: EXTERNAL_CATEGORY_ID, name: "Family Wall", color: "#0f9d9a" };
 const $ = (selector) => document.querySelector(selector);
 const calendarEl = $("#calendar");
 const statusEl = $("#status");
@@ -113,34 +112,23 @@ async function loadData() {
 }
 
 async function loadExternal() {
-  if (state.icsRequested) return;
-  state.icsRequested = true;
+  if (state.externalRequested) return;
+  state.externalRequested = true;
   try {
-    const response = await fetch("/api/familywall-ics");
-    if (response.status === 503) return; // FamilyWall no configurado: la app funciona igual.
-    if (!response.ok) {
-      const data = await response.json().catch(() => ({}));
-      throw new Error(data.error || `Error ${response.status}`);
-    }
-    state.icsText = await response.text();
-    state.icsCache.clear();
+    const response = await fetch("/api/familywall-eventos");
+    if (response.status === 503) return; // Family Wall no configurado: la app funciona igual.
+    const data = await response.json().catch(() => ({}));
+    if (!response.ok) throw new Error(data.error || `Error ${response.status}`);
+    state.externalEvents = Array.isArray(data.events) ? data.events : [];
     render();
   } catch (error) {
-    state.icsRequested = false;
-    showToast(`No se pudo cargar FamilyWall: ${error.message}`);
+    state.externalRequested = false;
+    showToast(`No se pudieron cargar los eventos de Family Wall: ${error.message}`);
   }
 }
 
-function externalEventsForYear(year) {
-  if (!state.icsText) return [];
-  if (!state.icsCache.has(year)) {
-    try {
-      state.icsCache.set(year, parseIcsEvents(state.icsText, { from: `${year}-01-01`, to: `${year}-12-31` }));
-    } catch {
-      state.icsCache.set(year, []);
-    }
-  }
-  return state.icsCache.get(year);
+function externalEventsOn(key) {
+  return state.externalEvents ? state.externalEvents.filter((event) => event.event_date === key) : [];
 }
 
 function category(id) {
@@ -153,8 +141,7 @@ function category(id) {
 
 function eventsOn(date) {
   const key = typeof date === "string" ? date : isoDate(date);
-  const external = externalEventsForYear(Number(key.slice(0, 4)));
-  return [...state.events, ...external].filter((event) =>
+  return [...state.events, ...externalEventsOn(key)].filter((event) =>
     event.event_date === key
     && (state.hiddenCategories.size === 0 || !state.hiddenCategories.has(event.category_id))
   ).sort((a, b) => (a.start_time || "").localeCompare(b.start_time || "") || a.title.localeCompare(b.title, "es"));
@@ -173,7 +160,7 @@ function chip(event) {
 }
 
 function renderLegend() {
-  const legendCategories = state.icsText ? [...state.categories, EXTERNAL_CATEGORY] : state.categories;
+  const legendCategories = state.externalEvents ? [...state.categories, EXTERNAL_CATEGORY] : state.categories;
   const items = legendCategories.map((item) => {
     const pressed = !state.hiddenCategories.has(item.id);
     return `<button type="button" class="lg" style="--k:${validColor(item.color)}" data-category-filter="${escapeHtml(item.id)}" aria-pressed="${pressed}"><i></i>${escapeHtml(item.name)}</button>`;
@@ -360,7 +347,7 @@ function render() {
   calendarEl.querySelectorAll("[data-edit-event]").forEach((button) => button.addEventListener("click", () => openEvent(button.dataset.editEvent)));
   calendarEl.querySelectorAll("[data-done]").forEach((button) => button.addEventListener("click", () => toggleDone(button.dataset.done)));
   calendarEl.querySelectorAll(".daily-event[data-external]").forEach((element) => element.addEventListener("click", () => {
-    showToast("Evento de FamilyWall: solo lectura. Edítalo en FamilyWall.");
+    showToast("Evento de Family Wall: solo lectura. Edítalo en Family Wall.");
   }));
   calendarEl.querySelectorAll("[data-event]").forEach((element) => element.addEventListener("click", (event) => {
     event.stopPropagation();
