@@ -1,6 +1,8 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { addDays, escapeHtml, fromISO, isoDate, monthGrid, startOfWeek, validColor, weekNumber } from "./calendar.js";
+import {
+  addDays, escapeHtml, fromISO, INITIAL_DATE, isoDate, layoutTimedEvents, monthGrid, startOfWeek, validColor, weekNumber,
+} from "./calendar.js";
 import calendarConfig from "./api/calendar-config.js";
 
 function response() {
@@ -30,6 +32,27 @@ test("genera una cuadrícula mensual completa empezando en lunes", () => {
 test("usa numeración ISO de semana alrededor del cambio de año", () => {
   assert.equal(weekNumber(fromISO("2027-03-08")), 10);
   assert.equal(weekNumber(fromISO("2021-01-01")), 53);
+});
+
+test("inicia en 2027 y conserva la navegación de fechas entre años", () => {
+  assert.equal(isoDate(fromISO(INITIAL_DATE)), "2027-01-01");
+  assert.equal(isoDate(addDays(fromISO(INITIAL_DATE), 365)), "2028-01-01");
+});
+
+test("ubica eventos en el día completo y distribuye los que coinciden", () => {
+  const layout = layoutTimedEvents([
+    { id: "early", start_time: "00:00", end_time: "01:30" },
+    { id: "overlap", start_time: "01:00", end_time: "02:00" },
+    { id: "late", start_time: "23:30", end_time: null },
+    { id: "untimed", start_time: null, end_time: null },
+  ]);
+  assert.deepEqual(layout.map(({ event, startMinutes, durationMinutes, lane, laneCount }) => ({
+    id: event.id, startMinutes, durationMinutes, lane, laneCount,
+  })), [
+    { id: "early", startMinutes: 0, durationMinutes: 90, lane: 0, laneCount: 2 },
+    { id: "overlap", startMinutes: 60, durationMinutes: 60, lane: 1, laneCount: 2 },
+    { id: "late", startMinutes: 1410, durationMinutes: 30, lane: 0, laneCount: 1 },
+  ]);
 });
 
 test("escapa valores de usuario antes de insertarlos en el HTML", () => {

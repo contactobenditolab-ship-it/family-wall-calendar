@@ -3,6 +3,7 @@ export const MONTHS = [
   "enero", "febrero", "marzo", "abril", "mayo", "junio",
   "julio", "agosto", "septiembre", "octubre", "noviembre", "diciembre",
 ];
+export const INITIAL_DATE = "2027-01-01";
 
 export function isoDate(date) {
   const year = date.getFullYear();
@@ -56,4 +57,49 @@ export function escapeHtml(value) {
 
 export function validColor(value) {
   return /^#[0-9a-f]{6}$/i.test(value) ? value : "#7a58d6";
+}
+
+function timeInMinutes(value) {
+  const match = /^([01]\d|2[0-3]):([0-5]\d)(?::[0-5]\d(?:\.\d+)?)?$/.exec(value || "");
+  return match ? Number(match[1]) * 60 + Number(match[2]) : null;
+}
+
+export function layoutTimedEvents(events) {
+  const timed = events.map((event) => {
+    const startMinutes = timeInMinutes(event.start_time);
+    if (startMinutes === null) return null;
+    const endMinutes = timeInMinutes(event.end_time);
+    const durationMinutes = endMinutes !== null && endMinutes > startMinutes
+      ? endMinutes - startMinutes
+      : Math.min(60, 1440 - startMinutes);
+    return { event, startMinutes, durationMinutes, endMinutes: startMinutes + durationMinutes };
+  }).filter(Boolean).sort((a, b) => a.startMinutes - b.startMinutes || a.endMinutes - b.endMinutes);
+
+  const laidOut = [];
+  for (let index = 0; index < timed.length;) {
+    let endOfCluster = timed[index].endMinutes;
+    let clusterEnd = index + 1;
+    while (clusterEnd < timed.length && timed[clusterEnd].startMinutes < endOfCluster) {
+      endOfCluster = Math.max(endOfCluster, timed[clusterEnd].endMinutes);
+      clusterEnd += 1;
+    }
+
+    const lanes = [];
+    const cluster = [];
+    for (const item of timed.slice(index, clusterEnd)) {
+      let lane = lanes.findIndex((laneEnd) => laneEnd <= item.startMinutes);
+      if (lane === -1) lane = lanes.length;
+      lanes[lane] = item.endMinutes;
+      cluster.push({ ...item, lane });
+    }
+    laidOut.push(...cluster.map((item) => ({ ...item, laneCount: lanes.length })));
+    index = clusterEnd;
+  }
+  return laidOut.map((item) => ({
+    event: item.event,
+    startMinutes: item.startMinutes,
+    durationMinutes: item.durationMinutes,
+    lane: item.lane,
+    laneCount: item.laneCount,
+  }));
 }

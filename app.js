@@ -1,5 +1,5 @@
 import {
-  DAYS, MONTHS, addDays, dateLabel, escapeHtml, fromISO, isoDate, monthGrid, startOfWeek, validColor, weekNumber,
+  DAYS, INITIAL_DATE, MONTHS, addDays, dateLabel, escapeHtml, fromISO, isoDate, layoutTimedEvents, monthGrid, startOfWeek, validColor, weekNumber,
 } from "./calendar.js";
 
 const TABLES = {
@@ -19,8 +19,8 @@ const DEFAULT_CATEGORIES = [
   { name: "Nota", color: "#7a84b3" },
 ];
 const state = {
-  date: new Date(),
-  view: "week",
+  date: fromISO(INITIAL_DATE),
+  view: "year",
   events: [],
   categories: [],
   notes: [],
@@ -33,7 +33,7 @@ const $ = (selector) => document.querySelector(selector);
 const calendarEl = $("#calendar");
 const statusEl = $("#status");
 const toastEl = $("#toast");
-const dialogs = ["day-dialog", "event-dialog", "category-dialog"];
+const dialogs = ["event-dialog", "category-dialog"];
 let toastTimer;
 
 function showStatus(message, isError = false, retry = false) {
@@ -223,14 +223,80 @@ function yearView() {
   return `<h1 class="vtitle">${year}</h1><div class="yeargrid">${months}</div>`;
 }
 
+function dayView() {
+  const day = state.activeDate || isoDate(state.date);
+  const events = eventsOn(day);
+  const timedEvents = layoutTimedEvents(events);
+  const untimedEvents = events.filter((event) => !event.start_time);
+  const hours = Array.from({ length: 24 }, (_, hour) => {
+    const time = `${String(hour).padStart(2, "0")}:00`;
+    return `<span class="hour-label" style="--position:${hour / 24 * 100}%">${time}</span>`;
+  }).join("");
+  const slots = Array.from({ length: 24 }, (_, hour) => {
+    const time = `${String(hour).padStart(2, "0")}:00`;
+    return `<button type="button" class="hour-slot" data-hour-slot="${String(hour).padStart(2, "0")}" style="--position:${hour / 24 * 100}%;--slot-height:${100 / 24}%" aria-label="Añadir evento a las ${time}"></button>`;
+  }).join("");
+  const blocks = timedEvents.map(({ event, startMinutes, durationMinutes, lane, laneCount }) => {
+    const item = category(event.category_id);
+    const start = event.start_time.slice(0, 5);
+    const end = event.end_time?.slice(0, 5) || "";
+    const time = `${start}${end ? `–${end}` : ""}`;
+    return `<button type="button" class="daily-event${event.is_done ? " done" : ""}" data-event="${escapeHtml(event.id)}"
+      style="--top-position:${startMinutes / 1440 * 100}%;--event-height:${durationMinutes / 1440 * 100}%;--lane-left:${lane / laneCount * 100}%;--lane-width:${100 / laneCount}%;--k:${validColor(item.color)}"
+      aria-label="Editar ${escapeHtml(event.title)}, ${escapeHtml(time)}, ${escapeHtml(item.name)}">
+      <span class="daily-event-time">${escapeHtml(time)}</span><strong>${escapeHtml(event.title)}</strong><span class="daily-event-category">${escapeHtml(item.name)}</span>
+    </button>`;
+  }).join("");
+  const untimed = untimedEvents.length ? untimedEvents.map((event) => {
+    const item = category(event.category_id);
+    const meta = [event.end_time ? `Fin ${event.end_time.slice(0, 5)}` : "", item.name, event.description || ""].filter(Boolean).join(" · ");
+    return `<article class="untimed-event${event.is_done ? " done" : ""}" style="--k:${validColor(item.color)}">
+      <i class="dot" aria-hidden="true"></i><div class="event-row-main"><strong class="event-row-title">${escapeHtml(event.title)}</strong><span class="event-row-meta">${escapeHtml(meta)}</span></div>
+      <button type="button" data-done="${escapeHtml(event.id)}" aria-label="${event.is_done ? "Marcar pendiente" : "Marcar hecho"}: ${escapeHtml(event.title)}">${event.is_done ? "☑" : "☐"}</button>
+      <button type="button" data-edit-event="${escapeHtml(event.id)}">Editar</button>
+    </article>`;
+  }).join("") : '<p class="empty">No hay eventos sin hora para este día.</p>';
+  const scheduled = timedEvents.length ? timedEvents.map(({ event }) => {
+    const item = category(event.category_id);
+    const time = `${event.start_time.slice(0, 5)}${event.end_time ? `–${event.end_time.slice(0, 5)}` : ""}`;
+    return `<article class="timed-event-row${event.is_done ? " done" : ""}" style="--k:${validColor(item.color)}">
+      <span class="timed-event-time">${escapeHtml(time)}</span><i class="dot" aria-hidden="true"></i>
+      <div class="event-row-main"><strong class="event-row-title">${escapeHtml(event.title)}</strong><span class="event-row-meta">${escapeHtml([item.name, event.description || ""].filter(Boolean).join(" · "))}</span></div>
+      <button type="button" data-done="${escapeHtml(event.id)}" aria-label="${event.is_done ? "Marcar pendiente" : "Marcar hecho"}: ${escapeHtml(event.title)}">${event.is_done ? "☑" : "☐"}</button>
+      <button type="button" data-edit-event="${escapeHtml(event.id)}">Editar</button>
+    </article>`;
+  }).join("") : '<p class="empty">No hay eventos con hora para este día.</p>';
+
+  return `<section class="daily-view">
+    <h1 class="vtitle">${escapeHtml(dateLabel(fromISO(day)))}</h1>
+    <div class="daily-toolbar"><p>Agenda completa · 00:00–23:00</p><button type="button" class="btn primary" data-new-event="${day}">＋ Evento sin hora</button></div>
+    <section class="daily-schedule" aria-label="Agenda horaria de ${escapeHtml(dateLabel(fromISO(day)))}">
+      <div class="timeline-hours" aria-hidden="true">${hours}</div>
+      <div class="timeline-track" aria-label="24 horas">
+        ${slots}${blocks}
+      </div>
+    </section>
+    <section class="timed-events"><h2>Eventos con hora</h2>${scheduled}</section>
+    <section class="unscheduled"><h2>Eventos sin hora</h2>${untimed}</section>
+    <form id="day-form" class="daily-notes">
+      <label class="field-label" for="day-notes">Notas del día</label>
+      <textarea id="day-notes" rows="3" placeholder="Recordatorios, ideas o detalles para este día…">${escapeHtml(noteOn(day))}</textarea>
+      <button type="submit" class="btn">Guardar notas</button>
+    </form>
+  </section>`;
+}
+
 function render() {
   $("#year-label").textContent = String(state.date.getFullYear());
   $("#date-picker").value = isoDate(state.date);
+  document.querySelector(".wrap").classList.toggle("daily-screen", state.view === "day");
   document.querySelectorAll("[data-view]").forEach((button) => {
     button.setAttribute("aria-selected", String(button.dataset.view === state.view));
   });
   renderLegend();
-  calendarEl.innerHTML = state.view === "year" ? yearView() : state.view === "month" ? monthView() : weekView();
+  calendarEl.innerHTML = state.view === "year" ? yearView()
+    : state.view === "month" ? monthView()
+      : state.view === "day" ? dayView() : weekView();
   calendarEl.querySelectorAll("[data-day]").forEach((button) => button.addEventListener("click", () => openDay(button.dataset.day)));
   calendarEl.querySelectorAll("[data-week]").forEach((button) => button.addEventListener("click", () => {
     state.date = fromISO(button.dataset.week);
@@ -243,6 +309,11 @@ function render() {
     render();
   }));
   calendarEl.querySelectorAll("[data-new-event]").forEach((button) => button.addEventListener("click", () => openEvent(null, button.dataset.newEvent)));
+  calendarEl.querySelectorAll("[data-hour-slot]").forEach((button) => button.addEventListener("click", () => {
+    openEvent(null, state.activeDate, `${button.dataset.hourSlot}:00`);
+  }));
+  calendarEl.querySelectorAll("[data-edit-event]").forEach((button) => button.addEventListener("click", () => openEvent(button.dataset.editEvent)));
+  calendarEl.querySelectorAll("[data-done]").forEach((button) => button.addEventListener("click", () => toggleDone(button.dataset.done)));
   calendarEl.querySelectorAll("[data-event]").forEach((element) => element.addEventListener("click", (event) => {
     event.stopPropagation();
     openEvent(element.dataset.event);
@@ -251,28 +322,12 @@ function render() {
 
 function openDay(day) {
   state.activeDate = day;
-  $("#dialog-title").textContent = dateLabel(fromISO(day));
-  $("#day-notes").value = noteOn(day);
-  renderDayEvents();
-  $("#day-dialog").showModal();
+  state.date = fromISO(day);
+  state.view = "day";
+  render();
 }
 
-function renderDayEvents() {
-  const events = state.events.filter((event) => event.event_date === state.activeDate)
-    .sort((a, b) => (a.start_time || "00:00").localeCompare(b.start_time || "00:00"));
-  $("#day-events").innerHTML = events.length ? events.map((event) => {
-    const item = category(event.category_id);
-    return `<div class="event-row${event.is_done ? " done" : ""}" style="--k:${validColor(item.color)}">
-      <i class="dot"></i><div class="event-row-main"><span class="event-row-title">${escapeHtml(event.title)}</span><span class="event-row-meta">${event.start_time ? `${escapeHtml(event.start_time.slice(0, 5))}${event.end_time ? `–${escapeHtml(event.end_time.slice(0, 5))}` : ""} · ` : ""}${escapeHtml(item.name)}${event.description ? ` · ${escapeHtml(event.description)}` : ""}</span></div>
-      <button type="button" data-toggle-done="${escapeHtml(event.id)}" aria-label="${event.is_done ? "Marcar pendiente" : "Marcar hecho"}">${event.is_done ? "☑" : "☐"}</button>
-      <button type="button" data-edit-event="${escapeHtml(event.id)}" aria-label="Editar evento">Editar</button>
-    </div>`;
-  }).join("") : '<p class="empty">No hay eventos para este día.</p>';
-  $("#day-events").querySelectorAll("[data-edit-event]").forEach((button) => button.addEventListener("click", () => openEvent(button.dataset.editEvent)));
-  $("#day-events").querySelectorAll("[data-toggle-done]").forEach((button) => button.addEventListener("click", () => toggleDone(button.dataset.toggleDone)));
-}
-
-function openEvent(eventId, day = state.activeDate || isoDate(state.date)) {
+function openEvent(eventId, day = state.activeDate || isoDate(state.date), startTime = "") {
   const event = state.events.find((item) => item.id === eventId);
   $("#event-form").reset();
   $("#event-id").value = event?.id || "";
@@ -282,7 +337,7 @@ function openEvent(eventId, day = state.activeDate || isoDate(state.date)) {
   $("#event-title").value = event?.title || "";
   $("#event-category").innerHTML = `<option value="">Sin categoría</option>${state.categories.map((item) => `<option value="${escapeHtml(item.id)}">${escapeHtml(item.name)}</option>`).join("")}`;
   if (event?.category_id) $("#event-category").value = event.category_id;
-  $("#event-start").value = event?.start_time?.slice(0, 5) || "";
+  $("#event-start").value = event?.start_time?.slice(0, 5) || startTime;
   $("#event-end").value = event?.end_time?.slice(0, 5) || "";
   $("#event-description").value = event?.description || "";
   $("#event-done").checked = event?.is_done || false;
@@ -298,7 +353,7 @@ async function saveEvent(event) {
   const date = $("#event-date").value;
   const start = $("#event-start").value || null;
   const end = $("#event-end").value || null;
-  if (start && end && end < start) {
+  if (start && end && end <= start) {
     showToast("La hora de fin debe ser posterior al inicio.");
     $("#event-end").focus();
     return;
@@ -318,13 +373,10 @@ async function saveEvent(event) {
     if (eventId) await request(TABLES.events, { method: "PATCH", query: `id=eq.${encodeURIComponent(eventId)}`, body: payload, prefer: "return=representation" });
     else await request(TABLES.events, { method: "POST", body: payload, prefer: "return=representation" });
     $("#event-dialog").close();
+    state.activeDate = date;
+    state.date = fromISO(date);
+    state.view = "day";
     const refreshed = await loadData();
-    if ($("#day-dialog").open) {
-      state.activeDate = date;
-      $("#dialog-title").textContent = dateLabel(fromISO(date));
-      $("#day-notes").value = noteOn(date);
-      renderDayEvents();
-    }
     if (!refreshed) {
       showToast("Evento guardado, pero no se pudo actualizar la vista.");
       return;
@@ -344,7 +396,6 @@ async function deleteEvent() {
     await request(TABLES.events, { method: "DELETE", query: `id=eq.${encodeURIComponent(id)}` });
     $("#event-dialog").close();
     if (!await refreshAfterMutation()) return;
-    if ($("#day-dialog").open) renderDayEvents();
     showToast("Evento eliminado.");
   } catch (error) {
     showToast(`No se pudo eliminar: ${error.message}`);
@@ -357,7 +408,6 @@ async function toggleDone(id) {
   try {
     await request(TABLES.events, { method: "PATCH", query: `id=eq.${encodeURIComponent(id)}`, body: { is_done: !event.is_done }, prefer: "return=minimal" });
     if (!await refreshAfterMutation()) return;
-    if ($("#day-dialog").open) renderDayEvents();
   } catch (error) {
     showToast(`No se pudo cambiar el estado: ${error.message}`);
   }
@@ -380,7 +430,6 @@ async function saveNotes(event) {
     } else if (found) {
       await request(TABLES.notes, { method: "DELETE", query: `event_date=eq.${encodeURIComponent(state.activeDate)}` });
     }
-    $("#day-dialog").close();
     if (!await refreshAfterMutation()) return;
     showToast("Notas guardadas.");
   } catch (error) {
@@ -460,7 +509,9 @@ async function addCategory(event) {
 function shiftDate(amount) {
   if (state.view === "year") state.date = new Date(state.date.getFullYear() + amount, state.date.getMonth(), state.date.getDate());
   else if (state.view === "month") state.date = new Date(state.date.getFullYear(), state.date.getMonth() + amount, state.date.getDate());
+  else if (state.view === "day") state.date = addDays(state.date, amount);
   else state.date = addDays(state.date, amount * 7);
+  if (state.view === "day") state.activeDate = isoDate(state.date);
   render();
 }
 
@@ -479,19 +530,30 @@ function init() {
   initTheme();
   document.querySelectorAll("[data-view]").forEach((button) => button.addEventListener("click", () => {
     state.view = button.dataset.view;
+    if (state.view === "day") state.activeDate = isoDate(state.date);
     render();
   }));
   $("#previous").addEventListener("click", () => shiftDate(-1));
   $("#next").addEventListener("click", () => shiftDate(1));
-  $("#today").addEventListener("click", () => { state.date = new Date(); render(); });
-  $("#date-picker").addEventListener("change", (event) => {
-    if (event.target.value) { state.date = fromISO(event.target.value); render(); }
+  $("#today").addEventListener("click", () => {
+    state.date = new Date();
+    if (state.view === "day") state.activeDate = isoDate(state.date);
+    render();
   });
-  $("#new-event").addEventListener("click", () => openEvent(null, state.activeDate));
-  $("#day-form").addEventListener("submit", saveNotes);
+  $("#date-picker").addEventListener("change", (event) => {
+    if (event.target.value) {
+      state.date = fromISO(event.target.value);
+      if (state.view === "day") state.activeDate = event.target.value;
+      render();
+    }
+  });
+  calendarEl.addEventListener("submit", (event) => {
+    if (event.target.id === "day-form") saveNotes(event);
+  });
   $("#event-form").addEventListener("submit", saveEvent);
   $("#delete-event").addEventListener("click", deleteEvent);
   $("#category-form").addEventListener("submit", addCategory);
+  $("#print-calendar").addEventListener("click", () => window.print());
   document.querySelectorAll("[data-close]").forEach((button) => button.addEventListener("click", () => $(`#${button.dataset.close}`).close()));
   dialogs.forEach((id) => {
     const dialog = $(`#${id}`);
