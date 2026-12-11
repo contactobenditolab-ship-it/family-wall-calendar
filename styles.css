@@ -243,3 +243,8 @@ textarea { resize: vertical; line-height: 1.5; }
   .daily-notes textarea { min-height: 40px; border-color: #aaa; color: #111; }
   .vtitle { color: #111; }
 }
+
+/* Eventos de FamilyWall (solo lectura) */
+.chip.ext { border: 1px dashed color-mix(in srgb,var(--k) 55%,transparent); }
+.daily-event.ext { border-style: dashed; border-left-style: solid; cursor: default; }
+.event-readonly { flex: none; padding: 4px 8px; border-radius: 6px; background: var(--soft); color: var(--muted); font-size: 11px; }
