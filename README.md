@@ -9,3 +9,5 @@ Al crear un evento, se puede repetir a diario, semanalmente en días seleccionad
 No requiere compilación. Para desarrollar localmente, sirve el repositorio con `vercel dev` después de configurar las variables descritas en [`sql/calendar-app/DEPLOYMENT.md`](sql/calendar-app/DEPLOYMENT.md). Ejecuta las pruebas con `npm test`.
 
 El calendario usa tablas independientes (`fw_calendar_*`). Las categorías/colores, eventos, estados hechos y notas diarias se guardan en Supabase.
+
+Opcionalmente muestra, en solo lectura, los eventos de FamilyWall mediante su enlace iCal (`FAMILYWALL_ICS_URL`, ver el despliegue).
