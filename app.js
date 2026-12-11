@@ -30,9 +30,15 @@ const state = {
   saving: false,
   externalEvents: null,
   externalRequested: false,
+  benditoEvents: null,
+  benditoRequested: false,
 };
 const EXTERNAL_CATEGORY_ID = "familywall";
 const EXTERNAL_CATEGORY = { id: EXTERNAL_CATEGORY_ID, name: "Family Wall", color: "#0f9d9a" };
+const BENDITO_CATEGORIES = [
+  { id: "bendito-produccion", name: "Bendito · Producción", color: "#8b1a1a" },
+  { id: "bendito-citas", name: "Bendito · Citas", color: "#0d1b3e" },
+];
 const $ = (selector) => document.querySelector(selector);
 const calendarEl = $("#calendar");
 const statusEl = $("#status");
@@ -103,6 +109,7 @@ async function loadData() {
     statusEl.textContent = "";
     render();
     loadExternal();
+    loadBendito();
     return true;
   } catch (error) {
     showStatus(error.message, true, true);
@@ -127,12 +134,32 @@ async function loadExternal() {
   }
 }
 
+async function loadBendito() {
+  if (state.benditoRequested) return;
+  state.benditoRequested = true;
+  try {
+    const response = await fetch("/api/bendito-eventos");
+    if (response.status === 503) return; // Bendito Lab no configurado: la app funciona igual.
+    const data = await response.json().catch(() => ({}));
+    if (!response.ok) throw new Error(data.error || `Error ${response.status}`);
+    state.benditoEvents = Array.isArray(data.events) ? data.events : [];
+    if (data.avisos?.length) showToast(`Bendito Lab: ${data.avisos[0]}`);
+    render();
+  } catch (error) {
+    state.benditoRequested = false;
+    showToast(`No se pudieron cargar los eventos de Bendito Lab: ${error.message}`);
+  }
+}
+
 function externalEventsOn(key) {
-  return state.externalEvents ? state.externalEvents.filter((event) => event.event_date === key) : [];
+  const todos = [...(state.externalEvents || []), ...(state.benditoEvents || [])];
+  return todos.filter((event) => event.event_date === key);
 }
 
 function category(id) {
   if (id === EXTERNAL_CATEGORY_ID) return EXTERNAL_CATEGORY;
+  const bendito = BENDITO_CATEGORIES.find((item) => item.id === id);
+  if (bendito) return bendito;
   return state.categories.find((item) => item.id === id) || {
     name: "Sin categoría",
     color: "#7a84b3",
@@ -152,15 +179,22 @@ function noteOn(date) {
   return state.notes.find((note) => note.event_date === key)?.notes || "";
 }
 
-function chip(event) {
+function chip(event, { compact = false } = {}) {
   const item = category(event.category_id);
+  if (compact && event.dot_only) {
+    return `<span class="chip dot-only ext${event.is_done ? " done" : ""}" style="--k:${validColor(item.color)}" data-external="${escapeHtml(event.id)}" title="${escapeHtml(event.title)}" aria-label="${escapeHtml(event.title)}"><i class="dot"></i></span>`;
+  }
   const title = `${event.start_time ? `${event.start_time.slice(0, 5)} · ` : ""}${event.title}`;
   const id = event.external ? `data-external="${escapeHtml(event.id)}"` : `data-event="${escapeHtml(event.id)}"`;
   return `<span class="chip${event.is_done ? " done" : ""}${event.external ? " ext" : ""}" style="--k:${validColor(item.color)}" ${id} title="${escapeHtml(title)}"><i class="dot"></i><span class="text">${event.start_time ? `<b>${escapeHtml(event.start_time.slice(0, 5))}</b> ` : ""}${escapeHtml(event.title)}</span></span>`;
 }
 
 function renderLegend() {
-  const legendCategories = state.externalEvents ? [...state.categories, EXTERNAL_CATEGORY] : state.categories;
+  const legendCategories = [
+    ...state.categories,
+    ...(state.externalEvents ? [EXTERNAL_CATEGORY] : []),
+    ...BENDITO_CATEGORIES.filter((item) => state.benditoEvents?.some((event) => event.category_id === item.id)),
+  ];
   const items = legendCategories.map((item) => {
     const pressed = !state.hiddenCategories.has(item.id);
     return `<button type="button" class="lg" style="--k:${validColor(item.color)}" data-category-filter="${escapeHtml(item.id)}" aria-pressed="${pressed}"><i></i>${escapeHtml(item.name)}</button>`;
@@ -191,7 +225,7 @@ function monthView() {
       const events = eventsOn(key);
       return `<button type="button" class="day${outside ? " out" : ""}${dayIndex > 4 ? " we" : ""}" data-day="${key}" aria-label="${escapeHtml(dateLabel(date))}${events.length ? `, ${events.length} eventos` : ""}">
         <span class="dn${key === isoDate(new Date()) ? " today" : ""}">${date.getDate()}</span>
-        <span class="chips">${events.slice(0, 3).map((event) => chip(event)).join("")}${events.length > 3 ? `<span class="more">+${events.length - 3}</span>` : ""}</span>
+        <span class="chips">${events.slice(0, 3).map((event) => chip(event, { compact: true })).join("")}${events.length > 3 ? `<span class="more">+${events.length - 3}</span>` : ""}</span>
       </button>`;
     }).join("");
     return `<button type="button" class="wk" data-week="${isoDate(first)}" title="Semana ${weekNumber(first)}">${String(weekNumber(first)).padStart(2, "0")}</button>${days}`;
@@ -347,7 +381,7 @@ function render() {
   calendarEl.querySelectorAll("[data-edit-event]").forEach((button) => button.addEventListener("click", () => openEvent(button.dataset.editEvent)));
   calendarEl.querySelectorAll("[data-done]").forEach((button) => button.addEventListener("click", () => toggleDone(button.dataset.done)));
   calendarEl.querySelectorAll(".daily-event[data-external]").forEach((element) => element.addEventListener("click", () => {
-    showToast("Evento de Family Wall: solo lectura. Edítalo en Family Wall.");
+    showToast(/^b[pc]:/.test(element.dataset.external || "") ? "Evento de Bendito Lab: solo lectura. Edítalo en bendito-os o en Google Calendar." : "Evento de Family Wall: solo lectura. Edítalo en Family Wall.");
   }));
   calendarEl.querySelectorAll("[data-event]").forEach((element) => element.addEventListener("click", (event) => {
     event.stopPropagation();

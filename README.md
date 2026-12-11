@@ -11,3 +11,10 @@ No requiere compilación. Para desarrollar localmente, sirve el repositorio con 
 El calendario usa tablas independientes (`fw_calendar_*`). Las categorías/colores, eventos, estados hechos y notas diarias se guardan en Supabase.
 
 Opcionalmente muestra, en solo lectura, los eventos de la app Family Wall (`FAMILYWALL_SUPABASE_URL` y `FAMILYWALL_SUPABASE_ANON_KEY`, ver el despliegue).
+
+## Bendito Lab (solo lectura)
+
+Opcionalmente muestra Producción (inicio y entrega de órdenes de bendito-os, como punto) y Citas (calendario de Google "Citas · Bendito Lab"). Variables de entorno en Vercel, todas opcionales:
+
+- `BENDITO_SUPABASE_URL`, `BENDITO_SUPABASE_ANON_KEY` y `BENDITO_PRODUCCION_TOKEN`: Producción, vía la función `calendario_produccion` del Supabase de bendito-os.
+- `BENDITO_CITAS_ICAL_URL`: dirección secreta en formato iCal del calendario Citas (Google Calendar → Configuración del calendario → Integrar el calendario). Las citas con repetición no se muestran.

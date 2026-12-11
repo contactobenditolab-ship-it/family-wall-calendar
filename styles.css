@@ -248,3 +248,8 @@ textarea { resize: vertical; line-height: 1.5; }
 .chip.ext { border: 1px dashed color-mix(in srgb,var(--k) 55%,transparent); }
 .daily-event.ext { border-style: dashed; border-left-style: solid; cursor: default; }
 .event-readonly { flex: none; padding: 4px 8px; border-radius: 6px; background: var(--soft); color: var(--muted); font-size: 11px; }
+
+/* Producción de Bendito Lab: solo un punto en la celda del mes */
+.chip.dot-only { display: inline-flex; padding: 2px; border: 0; background: transparent; min-width: 0; }
+.chip.dot-only .dot { width: 9px; height: 9px; }
+.chip.dot-only.done { opacity: .4; }
