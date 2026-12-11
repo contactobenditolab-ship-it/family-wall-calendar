@@ -1,0 +1,130 @@
+<!doctype html>
+<html lang="es" data-theme="light">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="theme-color" content="#f5f6f8">
+  <meta name="description" content="Calendario familiar con vistas de año, mes y semana.">
+  <title>Calendario familiar</title>
+  <link rel="preconnect" href="https://fonts.googleapis.com">
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+  <link href="https://fonts.googleapis.com/css2?family=Bricolage+Grotesque:opsz,wght@12..96,600;12..96,700;12..96,800&family=Inter:wght@400;500;600;700&display=swap" rel="stylesheet">
+  <link rel="stylesheet" href="./styles.css">
+  <script type="module" src="./app.js"></script>
+</head>
+<body>
+  <main class="wrap">
+    <header class="bar">
+      <div class="brand">
+        <span class="yr" id="year-label"></span>
+        <span class="sub">Calendario familiar</span>
+      </div>
+      <div class="tabs" role="tablist" aria-label="Vista del calendario">
+        <button type="button" role="tab" data-view="year">Año</button>
+        <button type="button" role="tab" data-view="month">Mes</button>
+        <button type="button" role="tab" data-view="week">Semana</button>
+      </div>
+      <div class="nav" aria-label="Navegación por fecha">
+        <button type="button" id="previous" aria-label="Periodo anterior">←</button>
+        <button type="button" id="today">Hoy</button>
+        <button type="button" id="next" aria-label="Periodo siguiente">→</button>
+        <input id="date-picker" type="date" aria-label="Ir a una fecha">
+        <button type="button" id="theme-toggle" aria-label="Cambiar tema">◐</button>
+      </div>
+    </header>
+
+    <div id="status" role="status" aria-live="polite"></div>
+    <div class="legend" id="legend" aria-label="Filtrar por categoría"></div>
+    <section class="panel" id="calendar" aria-live="polite"></section>
+    <p class="foot">Selecciona un día para consultar o editar sus eventos y notas.</p>
+  </main>
+
+  <dialog id="day-dialog" class="sheet">
+    <form id="day-form">
+      <header class="sheet-head">
+        <div>
+          <p class="eyebrow">Agenda del día</p>
+          <h2 id="dialog-title"></h2>
+        </div>
+        <button type="button" class="icon-btn" data-close="day-dialog" aria-label="Cerrar">×</button>
+      </header>
+      <div id="day-events" class="event-list"></div>
+      <button type="button" id="new-event" class="btn primary">＋ Añadir evento</button>
+      <label class="field-label" for="day-notes">Notas del día</label>
+      <textarea id="day-notes" rows="4" placeholder="Recordatorios, ideas o detalles para este día…"></textarea>
+      <footer class="dialog-actions">
+        <button type="button" class="btn" data-close="day-dialog">Cerrar</button>
+        <button type="submit" class="btn primary">Guardar notas</button>
+      </footer>
+    </form>
+  </dialog>
+
+  <dialog id="event-dialog" class="sheet">
+    <form id="event-form">
+      <header class="sheet-head">
+        <div>
+          <p class="eyebrow" id="event-date-label"></p>
+          <h2 id="event-dialog-title">Nuevo evento</h2>
+        </div>
+        <button type="button" class="icon-btn" data-close="event-dialog" aria-label="Cerrar">×</button>
+      </header>
+      <input type="hidden" id="event-id">
+      <label class="field-label" for="event-title">Título</label>
+      <input id="event-title" name="title" type="text" maxlength="160" required autocomplete="off" placeholder="¿Qué tienes en el calendario?">
+      <div class="form-grid">
+        <div>
+          <label class="field-label" for="event-date">Fecha</label>
+          <input id="event-date" name="date" type="date" required>
+        </div>
+        <div>
+          <label class="field-label" for="event-category">Categoría</label>
+          <select id="event-category" name="category_id"></select>
+        </div>
+        <div>
+          <label class="field-label" for="event-start">Hora de inicio</label>
+          <input id="event-start" name="start_time" type="time">
+        </div>
+        <div>
+          <label class="field-label" for="event-end">Hora de fin</label>
+          <input id="event-end" name="end_time" type="time">
+        </div>
+      </div>
+      <label class="field-label" for="event-description">Descripción</label>
+      <textarea id="event-description" name="description" rows="3" maxlength="3000" placeholder="Añade detalles del evento…"></textarea>
+      <label class="check-label"><input id="event-done" type="checkbox"> Marcar como hecho</label>
+      <footer class="dialog-actions">
+        <button type="button" id="delete-event" class="btn danger" hidden>Eliminar</button>
+        <span class="spacer"></span>
+        <button type="button" class="btn" data-close="event-dialog">Cancelar</button>
+        <button type="submit" class="btn primary">Guardar evento</button>
+      </footer>
+    </form>
+  </dialog>
+
+  <dialog id="category-dialog" class="sheet">
+    <form id="category-form">
+      <header class="sheet-head">
+        <div>
+          <p class="eyebrow">Personaliza la leyenda</p>
+          <h2>Categorías</h2>
+        </div>
+        <button type="button" class="icon-btn" data-close="category-dialog" aria-label="Cerrar">×</button>
+      </header>
+      <div id="category-list" class="category-list"></div>
+      <div class="new-category">
+        <label class="field-label" for="category-name">Nueva categoría</label>
+        <div class="form-grid category-add">
+          <input id="category-name" type="text" maxlength="40" placeholder="Nombre" required>
+          <input id="category-color" type="color" value="#7a58d6" aria-label="Color de categoría">
+          <button type="submit" class="btn primary">Añadir</button>
+        </div>
+      </div>
+      <footer class="dialog-actions">
+        <button type="button" class="btn" data-close="category-dialog">Cerrar</button>
+      </footer>
+    </form>
+  </dialog>
+
+  <div id="toast" class="toast" role="status" aria-live="polite" hidden></div>
+</body>
+</html>

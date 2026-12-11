@@ -1,0 +1,508 @@
+import {
+  DAYS, MONTHS, addDays, dateLabel, escapeHtml, fromISO, isoDate, monthGrid, startOfWeek, validColor, weekNumber,
+} from "./calendar.js";
+
+const TABLES = {
+  events: "fw_calendar_events",
+  categories: "fw_calendar_categories",
+  notes: "fw_calendar_day_notes",
+};
+const DEFAULT_CATEGORIES = [
+  { name: "Festivo", color: "#e0352b" },
+  { name: "Importante", color: "#d94aa3" },
+  { name: "Celebración", color: "#f26a1f" },
+  { name: "Evento", color: "#7a58d6" },
+  { name: "Cita", color: "#3f66d6" },
+  { name: "Recado o entrega", color: "#8cbf2c" },
+  { name: "Tarea", color: "#e5bf12" },
+  { name: "Personal", color: "#b894ea" },
+  { name: "Nota", color: "#7a84b3" },
+];
+const state = {
+  date: new Date(),
+  view: "week",
+  events: [],
+  categories: [],
+  notes: [],
+  hiddenCategories: new Set(),
+  config: null,
+  activeDate: null,
+  saving: false,
+};
+const $ = (selector) => document.querySelector(selector);
+const calendarEl = $("#calendar");
+const statusEl = $("#status");
+const toastEl = $("#toast");
+const dialogs = ["day-dialog", "event-dialog", "category-dialog"];
+let toastTimer;
+
+function showStatus(message, isError = false, retry = false) {
+  statusEl.className = isError ? "error" : "";
+  statusEl.innerHTML = `${escapeHtml(message)}${retry ? ' <button class="btn" id="retry">Reintentar</button>' : ""}`;
+  $("#retry")?.addEventListener("click", loadData);
+}
+
+function showToast(message) {
+  toastEl.textContent = message;
+  toastEl.hidden = false;
+  clearTimeout(toastTimer);
+  toastTimer = setTimeout(() => { toastEl.hidden = true; }, 3200);
+}
+
+async function refreshAfterMutation() {
+  const refreshed = await loadData();
+  if (!refreshed) showToast("Los cambios se guardaron, pero no se pudo actualizar la vista.");
+  return refreshed;
+}
+
+async function getConfig() {
+  const response = await fetch("/api/calendar-config");
+  const data = await response.json().catch(() => ({}));
+  if (!response.ok) throw new Error(data.error || "No se pudo cargar la configuración de Supabase.");
+  if (!data.url || !data.anonKey) throw new Error("La función de configuración no devolvió los datos de conexión de Supabase.");
+  state.config = data;
+}
+
+async function request(table, { method = "GET", query = "", body, prefer } = {}) {
+  const headers = {
+    apikey: state.config.anonKey,
+    Authorization: `Bearer ${state.config.anonKey}`,
+    Accept: "application/json",
+  };
+  if (body !== undefined) headers["Content-Type"] = "application/json";
+  if (prefer) headers.Prefer = prefer;
+  const response = await fetch(`${state.config.url}/rest/v1/${table}${query ? `?${query}` : ""}`, {
+    method,
+    headers,
+    body: body === undefined ? undefined : JSON.stringify(body),
+  });
+  if (!response.ok) {
+    const detail = await response.json().catch(() => ({}));
+    throw new Error(detail.message || detail.error_description || `Error de Supabase (${response.status}).`);
+  }
+  if (response.status === 204) return null;
+  return response.json();
+}
+
+async function loadData() {
+  showStatus("Cargando calendario…");
+  try {
+    if (!state.config) await getConfig();
+    const [events, categories, notes] = await Promise.all([
+      request(TABLES.events, { query: "select=*&order=event_date.asc,start_time.asc.nullsfirst,title.asc" }),
+      request(TABLES.categories, { query: "select=*&order=sort_order.asc,name.asc" }),
+      request(TABLES.notes, { query: "select=*&order=event_date.asc" }),
+    ]);
+    state.events = events;
+    state.categories = categories;
+    state.notes = notes;
+    statusEl.textContent = "";
+    render();
+    return true;
+  } catch (error) {
+    showStatus(error.message, true, true);
+    calendarEl.innerHTML = '<div class="empty">No se pudo cargar el calendario. Revisa la conexión y vuelve a intentarlo.</div>';
+    return false;
+  }
+}
+
+function category(id) {
+  return state.categories.find((item) => item.id === id) || {
+    name: "Sin categoría",
+    color: "#7a84b3",
+  };
+}
+
+function eventsOn(date) {
+  const key = typeof date === "string" ? date : isoDate(date);
+  return state.events.filter((event) =>
+    event.event_date === key
+    && (state.hiddenCategories.size === 0 || !state.hiddenCategories.has(event.category_id))
+  );
+}
+
+function noteOn(date) {
+  const key = typeof date === "string" ? date : isoDate(date);
+  return state.notes.find((note) => note.event_date === key)?.notes || "";
+}
+
+function chip(event) {
+  const item = category(event.category_id);
+  const title = `${event.start_time ? `${event.start_time.slice(0, 5)} · ` : ""}${event.title}`;
+  return `<span class="chip${event.is_done ? " done" : ""}" style="--k:${validColor(item.color)}" data-event="${escapeHtml(event.id)}" title="${escapeHtml(title)}"><i class="dot"></i><span class="text">${event.start_time ? `<b>${escapeHtml(event.start_time.slice(0, 5))}</b> ` : ""}${escapeHtml(event.title)}</span></span>`;
+}
+
+function renderLegend() {
+  const items = state.categories.map((item) => {
+    const pressed = !state.hiddenCategories.has(item.id);
+    return `<button type="button" class="lg" style="--k:${validColor(item.color)}" data-category-filter="${escapeHtml(item.id)}" aria-pressed="${pressed}"><i></i>${escapeHtml(item.name)}</button>`;
+  });
+  $("#legend").innerHTML = `${items.join("")}<button type="button" id="manage-categories" class="legend-manage">Administrar categorías</button>`;
+  $("#manage-categories").addEventListener("click", openCategoryDialog);
+  $("#legend").querySelectorAll("[data-category-filter]").forEach((button) => {
+    button.addEventListener("click", () => {
+      const id = button.dataset.categoryFilter;
+      if (state.hiddenCategories.has(id)) state.hiddenCategories.delete(id);
+      else state.hiddenCategories.add(id);
+      render();
+    });
+  });
+}
+
+function monthView() {
+  const year = state.date.getFullYear();
+  const month = state.date.getMonth();
+  const dates = monthGrid(year, month);
+  const heading = `${MONTHS[month]} ${year}`;
+  const rows = Array.from({ length: 6 }, (_, weekIndex) => {
+    const week = dates.slice(weekIndex * 7, weekIndex * 7 + 7);
+    const first = week[0];
+    const days = week.map((date, dayIndex) => {
+      const key = isoDate(date);
+      const outside = date.getMonth() !== month;
+      const events = eventsOn(key);
+      return `<button type="button" class="day${outside ? " out" : ""}${dayIndex > 4 ? " we" : ""}" data-day="${key}" aria-label="${escapeHtml(dateLabel(date))}${events.length ? `, ${events.length} eventos` : ""}">
+        <span class="dn${key === isoDate(new Date()) ? " today" : ""}">${date.getDate()}</span>
+        <span class="chips">${events.slice(0, 3).map((event) => chip(event)).join("")}${events.length > 3 ? `<span class="more">+${events.length - 3}</span>` : ""}</span>
+      </button>`;
+    }).join("");
+    return `<button type="button" class="wk" data-week="${isoDate(first)}" title="Semana ${weekNumber(first)}">${String(weekNumber(first)).padStart(2, "0")}</button>${days}`;
+  }).join("");
+  return `<h1 class="vtitle">${escapeHtml(heading)}</h1><div class="mgrid">
+    <span class="mh"></span>${DAYS.map((day) => `<div class="mh">${day}</div>`).join("")}${rows}
+  </div>${monthAgenda(year, month)}`;
+}
+
+function monthAgenda(year, month) {
+  const dates = monthGrid(year, month).filter((date) => date.getMonth() === month);
+  const rows = dates.map((date) => ({ date, events: eventsOn(date) })).filter((row) => row.events.length);
+  if (!rows.length) return `<section class="agenda"><h3>Agenda del mes</h3><div class="empty">No hay eventos en ${escapeHtml(MONTHS[month])}.</div></section>`;
+  return `<section class="agenda"><h3>Agenda del mes</h3>${rows.map(({ date, events }) => `<div class="ag"><button type="button" class="agd" data-day="${isoDate(date)}">${dateLabel(date, { weekday: "short", day: "numeric" })}</button><div class="chips">${events.map((event) => chip(event)).join("")}</div></div>`).join("")}</section>`;
+}
+
+function weekView() {
+  const start = startOfWeek(state.date);
+  const end = addDays(start, 6);
+  const title = start.getMonth() === end.getMonth()
+    ? `${start.getDate()}–${end.getDate()} ${MONTHS[end.getMonth()]} ${end.getFullYear()}`
+    : `${start.getDate()} ${MONTHS[start.getMonth()]} – ${end.getDate()} ${MONTHS[end.getMonth()]} ${end.getFullYear()}`;
+  const allDays = Array.from({ length: 7 }, (_, index) => addDays(start, index));
+  const notesPresent = allDays.filter((date) => noteOn(date));
+  return `<h1 class="vtitle">Semana ${weekNumber(start)} · ${escapeHtml(title)}</h1>
+    <div class="wgrid">${allDays.map((date) => {
+      const key = isoDate(date);
+      return `<section class="wcol${date.getDay() === 0 || date.getDay() === 6 ? " we" : ""}">
+        <button type="button" class="wh" data-day="${key}"><span>${DAYS[(date.getDay() + 6) % 7]}</span><span class="dn${key === isoDate(new Date()) ? " today" : ""}">${date.getDate()}</span></button>
+        <div class="chips">${eventsOn(key).map((event) => chip(event)).join("")}</div>
+        ${noteOn(key) ? `<div class="day-note">${escapeHtml(noteOn(key))}</div>` : ""}
+        <button type="button" class="add" data-new-event="${key}">＋ Añadir</button>
+      </section>`;
+    }).join("")}</div>
+    ${!state.events.some((event) => allDays.some((date) => event.event_date === isoDate(date) && !state.hiddenCategories.has(event.category_id))) && notesPresent.length === 0
+      ? '<div class="empty">Esta semana todavía está libre. Añade un evento con el botón de cualquier día.</div>' : ""}`;
+}
+
+function yearView() {
+  const year = state.date.getFullYear();
+  const months = Array.from({ length: 12 }, (_, month) => {
+    const dates = monthGrid(year, month);
+    const rows = dates.map((date, index) => {
+      if (index % 7 !== 0) return "";
+      const week = `<span class="mw">${String(weekNumber(date)).padStart(2, "0")}</span>`;
+      const days = dates.slice(index, index + 7).map((day) => {
+        const key = isoDate(day);
+        const events = eventsOn(key);
+        const current = day.getMonth() === month;
+        const marked = events[0] ? category(events[0].category_id).color : "";
+        return `<button type="button" class="md${!current ? " out" : ""}${key === isoDate(new Date()) ? " today" : ""}${events.length && current ? " has-event" : ""}" ${marked && current ? `style="--k:${validColor(marked)}"` : ""} data-day="${key}" ${!current ? "tabindex=-1" : ""} aria-label="${escapeHtml(dateLabel(day))}${events.length ? `, ${events.length} eventos` : ""}">${day.getDate()}</button>`;
+      }).join("");
+      return `${week}${days}`;
+    }).join("");
+    return `<article class="mini"><h3><button type="button" data-month="${month}">${MONTHS[month]}</button></h3><div class="mm"><span class="hd"></span>${DAYS.map((day) => `<span class="hd">${day.slice(0, 1)}</span>`).join("")}${rows}</div></article>`;
+  }).join("");
+  return `<h1 class="vtitle">${year}</h1><div class="yeargrid">${months}</div>`;
+}
+
+function render() {
+  $("#year-label").textContent = String(state.date.getFullYear());
+  $("#date-picker").value = isoDate(state.date);
+  document.querySelectorAll("[data-view]").forEach((button) => {
+    button.setAttribute("aria-selected", String(button.dataset.view === state.view));
+  });
+  renderLegend();
+  calendarEl.innerHTML = state.view === "year" ? yearView() : state.view === "month" ? monthView() : weekView();
+  calendarEl.querySelectorAll("[data-day]").forEach((button) => button.addEventListener("click", () => openDay(button.dataset.day)));
+  calendarEl.querySelectorAll("[data-week]").forEach((button) => button.addEventListener("click", () => {
+    state.date = fromISO(button.dataset.week);
+    state.view = "week";
+    render();
+  }));
+  calendarEl.querySelectorAll("[data-month]").forEach((button) => button.addEventListener("click", () => {
+    state.date = new Date(state.date.getFullYear(), Number(button.dataset.month), 1);
+    state.view = "month";
+    render();
+  }));
+  calendarEl.querySelectorAll("[data-new-event]").forEach((button) => button.addEventListener("click", () => openEvent(null, button.dataset.newEvent)));
+  calendarEl.querySelectorAll("[data-event]").forEach((element) => element.addEventListener("click", (event) => {
+    event.stopPropagation();
+    openEvent(element.dataset.event);
+  }));
+}
+
+function openDay(day) {
+  state.activeDate = day;
+  $("#dialog-title").textContent = dateLabel(fromISO(day));
+  $("#day-notes").value = noteOn(day);
+  renderDayEvents();
+  $("#day-dialog").showModal();
+}
+
+function renderDayEvents() {
+  const events = state.events.filter((event) => event.event_date === state.activeDate)
+    .sort((a, b) => (a.start_time || "00:00").localeCompare(b.start_time || "00:00"));
+  $("#day-events").innerHTML = events.length ? events.map((event) => {
+    const item = category(event.category_id);
+    return `<div class="event-row${event.is_done ? " done" : ""}" style="--k:${validColor(item.color)}">
+      <i class="dot"></i><div class="event-row-main"><span class="event-row-title">${escapeHtml(event.title)}</span><span class="event-row-meta">${event.start_time ? `${escapeHtml(event.start_time.slice(0, 5))}${event.end_time ? `–${escapeHtml(event.end_time.slice(0, 5))}` : ""} · ` : ""}${escapeHtml(item.name)}${event.description ? ` · ${escapeHtml(event.description)}` : ""}</span></div>
+      <button type="button" data-toggle-done="${escapeHtml(event.id)}" aria-label="${event.is_done ? "Marcar pendiente" : "Marcar hecho"}">${event.is_done ? "☑" : "☐"}</button>
+      <button type="button" data-edit-event="${escapeHtml(event.id)}" aria-label="Editar evento">Editar</button>
+    </div>`;
+  }).join("") : '<p class="empty">No hay eventos para este día.</p>';
+  $("#day-events").querySelectorAll("[data-edit-event]").forEach((button) => button.addEventListener("click", () => openEvent(button.dataset.editEvent)));
+  $("#day-events").querySelectorAll("[data-toggle-done]").forEach((button) => button.addEventListener("click", () => toggleDone(button.dataset.toggleDone)));
+}
+
+function openEvent(eventId, day = state.activeDate || isoDate(state.date)) {
+  const event = state.events.find((item) => item.id === eventId);
+  $("#event-form").reset();
+  $("#event-id").value = event?.id || "";
+  $("#event-date").value = event?.event_date || day;
+  $("#event-date-label").textContent = dateLabel(fromISO($("#event-date").value));
+  $("#event-dialog-title").textContent = event ? "Editar evento" : "Nuevo evento";
+  $("#event-title").value = event?.title || "";
+  $("#event-category").innerHTML = `<option value="">Sin categoría</option>${state.categories.map((item) => `<option value="${escapeHtml(item.id)}">${escapeHtml(item.name)}</option>`).join("")}`;
+  if (event?.category_id) $("#event-category").value = event.category_id;
+  $("#event-start").value = event?.start_time?.slice(0, 5) || "";
+  $("#event-end").value = event?.end_time?.slice(0, 5) || "";
+  $("#event-description").value = event?.description || "";
+  $("#event-done").checked = event?.is_done || false;
+  $("#delete-event").hidden = !event;
+  $("#event-dialog").showModal();
+  $("#event-title").focus();
+}
+
+async function saveEvent(event) {
+  event.preventDefault();
+  if (state.saving) return;
+  const eventId = $("#event-id").value;
+  const date = $("#event-date").value;
+  const start = $("#event-start").value || null;
+  const end = $("#event-end").value || null;
+  if (start && end && end < start) {
+    showToast("La hora de fin debe ser posterior al inicio.");
+    $("#event-end").focus();
+    return;
+  }
+  const payload = {
+    title: $("#event-title").value.trim(),
+    event_date: date,
+    category_id: $("#event-category").value || null,
+    start_time: start,
+    end_time: end,
+    description: $("#event-description").value.trim(),
+    is_done: $("#event-done").checked,
+  };
+  if (!payload.title || !date) return;
+  state.saving = true;
+  try {
+    if (eventId) await request(TABLES.events, { method: "PATCH", query: `id=eq.${encodeURIComponent(eventId)}`, body: payload, prefer: "return=representation" });
+    else await request(TABLES.events, { method: "POST", body: payload, prefer: "return=representation" });
+    $("#event-dialog").close();
+    const refreshed = await loadData();
+    if ($("#day-dialog").open) {
+      state.activeDate = date;
+      $("#dialog-title").textContent = dateLabel(fromISO(date));
+      $("#day-notes").value = noteOn(date);
+      renderDayEvents();
+    }
+    if (!refreshed) {
+      showToast("Evento guardado, pero no se pudo actualizar la vista.");
+      return;
+    }
+    showToast(eventId ? "Evento actualizado." : "Evento añadido.");
+  } catch (error) {
+    showToast(`No se pudo guardar el evento: ${error.message}`);
+  } finally {
+    state.saving = false;
+  }
+}
+
+async function deleteEvent() {
+  const id = $("#event-id").value;
+  if (!id || !window.confirm("¿Eliminar este evento?")) return;
+  try {
+    await request(TABLES.events, { method: "DELETE", query: `id=eq.${encodeURIComponent(id)}` });
+    $("#event-dialog").close();
+    if (!await refreshAfterMutation()) return;
+    if ($("#day-dialog").open) renderDayEvents();
+    showToast("Evento eliminado.");
+  } catch (error) {
+    showToast(`No se pudo eliminar: ${error.message}`);
+  }
+}
+
+async function toggleDone(id) {
+  const event = state.events.find((item) => item.id === id);
+  if (!event) return;
+  try {
+    await request(TABLES.events, { method: "PATCH", query: `id=eq.${encodeURIComponent(id)}`, body: { is_done: !event.is_done }, prefer: "return=minimal" });
+    if (!await refreshAfterMutation()) return;
+    if ($("#day-dialog").open) renderDayEvents();
+  } catch (error) {
+    showToast(`No se pudo cambiar el estado: ${error.message}`);
+  }
+}
+
+async function saveNotes(event) {
+  event.preventDefault();
+  if (state.saving) return;
+  const text = $("#day-notes").value.trim();
+  const found = state.notes.find((note) => note.event_date === state.activeDate);
+  state.saving = true;
+  try {
+    if (text) {
+      await request(TABLES.notes, {
+        method: "POST",
+        query: "on_conflict=event_date",
+        body: { event_date: state.activeDate, notes: text },
+        prefer: "resolution=merge-duplicates,return=representation",
+      });
+    } else if (found) {
+      await request(TABLES.notes, { method: "DELETE", query: `event_date=eq.${encodeURIComponent(state.activeDate)}` });
+    }
+    $("#day-dialog").close();
+    if (!await refreshAfterMutation()) return;
+    showToast("Notas guardadas.");
+  } catch (error) {
+    showToast(`No se pudieron guardar las notas: ${error.message}`);
+  } finally {
+    state.saving = false;
+  }
+}
+
+function openCategoryDialog() {
+  renderCategories();
+  $("#category-dialog").showModal();
+}
+
+function renderCategories() {
+  $("#category-list").innerHTML = state.categories.map((item) => `<div class="category-row" data-category="${escapeHtml(item.id)}">
+    <input type="text" maxlength="40" aria-label="Nombre de categoría" value="${escapeHtml(item.name)}">
+    <input type="color" aria-label="Color de categoría" value="${validColor(item.color)}">
+    <button type="button" class="btn save-category">Guardar</button>
+    <button type="button" class="btn danger delete-category">Eliminar</button>
+  </div>`).join("");
+  $("#category-list").querySelectorAll(".save-category").forEach((button) => button.addEventListener("click", () => saveCategory(button.closest("[data-category]"))));
+  $("#category-list").querySelectorAll(".delete-category").forEach((button) => button.addEventListener("click", () => deleteCategory(button.closest("[data-category]"))));
+}
+
+async function saveCategory(row) {
+  const id = row.dataset.category;
+  const name = row.querySelector('input[type="text"]').value.trim();
+  const color = row.querySelector('input[type="color"]').value;
+  if (!name) {
+    showToast("El nombre de la categoría es obligatorio.");
+    return;
+  }
+  try {
+    await request(TABLES.categories, { method: "PATCH", query: `id=eq.${encodeURIComponent(id)}`, body: { name, color }, prefer: "return=representation" });
+    if (!await refreshAfterMutation()) return;
+    renderCategories();
+    showToast("Categoría actualizada.");
+  } catch (error) {
+    showToast(`No se pudo guardar la categoría: ${error.message}`);
+  }
+}
+
+async function deleteCategory(row) {
+  const id = row.dataset.category;
+  if (!window.confirm("¿Eliminar esta categoría? Los eventos conservarán su contenido, pero quedarán sin categoría.")) return;
+  try {
+    await request(TABLES.categories, { method: "DELETE", query: `id=eq.${encodeURIComponent(id)}` });
+    state.hiddenCategories.delete(id);
+    if (!await refreshAfterMutation()) return;
+    renderCategories();
+    showToast("Categoría eliminada.");
+  } catch (error) {
+    showToast(`No se pudo eliminar la categoría: ${error.message}`);
+  }
+}
+
+async function addCategory(event) {
+  event.preventDefault();
+  const name = $("#category-name").value.trim();
+  if (!name) return;
+  try {
+    await request(TABLES.categories, {
+      method: "POST",
+      body: { name, color: validColor($("#category-color").value), sort_order: state.categories.length },
+      prefer: "return=representation",
+    });
+    $("#category-name").value = "";
+    if (!await refreshAfterMutation()) return;
+    renderCategories();
+    showToast("Categoría añadida.");
+  } catch (error) {
+    showToast(`No se pudo añadir la categoría: ${error.message}`);
+  }
+}
+
+function shiftDate(amount) {
+  if (state.view === "year") state.date = new Date(state.date.getFullYear() + amount, state.date.getMonth(), state.date.getDate());
+  else if (state.view === "month") state.date = new Date(state.date.getFullYear(), state.date.getMonth() + amount, state.date.getDate());
+  else state.date = addDays(state.date, amount * 7);
+  render();
+}
+
+function initTheme() {
+  const saved = localStorage.getItem("fw-calendar-theme");
+  const prefersDark = window.matchMedia("(prefers-color-scheme: dark)").matches;
+  document.documentElement.dataset.theme = saved || (prefersDark ? "dark" : "light");
+  $("#theme-toggle").addEventListener("click", () => {
+    const next = document.documentElement.dataset.theme === "dark" ? "light" : "dark";
+    document.documentElement.dataset.theme = next;
+    localStorage.setItem("fw-calendar-theme", next);
+  });
+}
+
+function init() {
+  initTheme();
+  document.querySelectorAll("[data-view]").forEach((button) => button.addEventListener("click", () => {
+    state.view = button.dataset.view;
+    render();
+  }));
+  $("#previous").addEventListener("click", () => shiftDate(-1));
+  $("#next").addEventListener("click", () => shiftDate(1));
+  $("#today").addEventListener("click", () => { state.date = new Date(); render(); });
+  $("#date-picker").addEventListener("change", (event) => {
+    if (event.target.value) { state.date = fromISO(event.target.value); render(); }
+  });
+  $("#new-event").addEventListener("click", () => openEvent(null, state.activeDate));
+  $("#day-form").addEventListener("submit", saveNotes);
+  $("#event-form").addEventListener("submit", saveEvent);
+  $("#delete-event").addEventListener("click", deleteEvent);
+  $("#category-form").addEventListener("submit", addCategory);
+  document.querySelectorAll("[data-close]").forEach((button) => button.addEventListener("click", () => $(`#${button.dataset.close}`).close()));
+  dialogs.forEach((id) => {
+    const dialog = $(`#${id}`);
+    dialog.addEventListener("click", (event) => {
+      if (event.target === dialog) dialog.close();
+    });
+  });
+  $("#event-date").addEventListener("change", (event) => {
+    $("#event-date-label").textContent = event.target.value ? dateLabel(fromISO(event.target.value)) : "";
+  });
+  loadData();
+}
+
+init();
